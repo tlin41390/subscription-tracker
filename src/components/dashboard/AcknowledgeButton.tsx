@@ -55,7 +55,7 @@ export function AcknowledgeButton({ priceChangeId }: { priceChangeId: string }) 
       type="button"
       onClick={acknowledge}
       disabled={busy || pending}
-      className="rounded-md border border-gray-300 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50"
+      className="rounded-md border border-gray-300 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red disabled:opacity-50"
     >
       {busy || pending ? "Acknowledging…" : "Acknowledge"}
     </button>
