@@ -32,6 +32,7 @@ function addCycle(date, cycle) {
 const SUBSCRIPTIONS = [
   {
     name: "Netflix Standard",
+    category: "STREAMING",
     billingCycle: "MONTHLY",
     initialPrice: 12.99,
     startedAgoMonths: 26,
@@ -43,6 +44,7 @@ const SUBSCRIPTIONS = [
   },
   {
     name: "Disney+ Premium",
+    category: "STREAMING",
     billingCycle: "MONTHLY",
     initialPrice: 7.99,
     startedAgoMonths: 24,
@@ -54,6 +56,7 @@ const SUBSCRIPTIONS = [
   },
   {
     name: "Spotify Premium (Student)",
+    category: "MUSIC",
     billingCycle: "MONTHLY",
     initialPrice: 4.99,
     startedAgoMonths: 20,
@@ -62,6 +65,7 @@ const SUBSCRIPTIONS = [
   },
   {
     name: "Hulu",
+    category: "STREAMING",
     billingCycle: "MONTHLY",
     initialPrice: 9.99,
     startedAgoMonths: 25,
@@ -71,6 +75,7 @@ const SUBSCRIPTIONS = [
   },
   {
     name: "Adobe Creative Cloud",
+    category: "LEARNING",
     billingCycle: "QUARTERLY",
     initialPrice: 59.99,
     startedAgoMonths: 24,
@@ -79,6 +84,7 @@ const SUBSCRIPTIONS = [
   },
   {
     name: "Amazon Prime Student",
+    category: "OTHER",
     billingCycle: "YEARLY",
     initialPrice: 89.0,
     startedAgoMonths: 25,
@@ -87,12 +93,21 @@ const SUBSCRIPTIONS = [
   },
   {
     name: "iCloud+ 200GB",
+    category: "OTHER",
     billingCycle: "MONTHLY",
     initialPrice: 2.99,
     startedAgoMonths: 22,
     status: "ACTIVE",
     priceChanges: [],
   },
+];
+
+// Demo budgets: overall cap plus a streaming cap (Netflix + Disney+ sit at
+// $28.98 of the $40 streaming limit after two price hikes — close enough to
+// feel the amber bar, room to demo the over-budget warning by adding more).
+const BUDGETS = [
+  { category: null, monthlyLimit: 75.0 },
+  { category: "STREAMING", monthlyLimit: 40.0 },
 ];
 
 function priceAt(spec, date) {
@@ -137,6 +152,7 @@ async function main() {
         name: spec.name,
         price: currentPrice,
         billingCycle: spec.billingCycle,
+        category: spec.category || "OTHER",
         status: spec.status,
         startedAt,
         cancelledAt,
@@ -185,9 +201,16 @@ async function main() {
     );
   }
 
+  for (const budget of BUDGETS) {
+    await prisma.budget.create({
+      data: { userId: user.id, category: budget.category, monthlyLimit: budget.monthlyLimit },
+    });
+  }
+
   console.log(
     `Seed complete for ${DEMO_EMAIL} (password: ${DEMO_PASSWORD}): ` +
-      `${SUBSCRIPTIONS.length} subscriptions, ${priceChangeCount} price changes, ${chargeCount} charges.`
+      `${SUBSCRIPTIONS.length} subscriptions, ${priceChangeCount} price changes, ${chargeCount} charges, ` +
+      `${BUDGETS.length} budgets.`
   );
 }
 

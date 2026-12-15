@@ -4,7 +4,9 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/ToastProvider";
 import { formatMoney, formatDate, CYCLE_LABELS } from "@/lib/format";
+import { budgetLabel } from "@/components/budgets/BudgetBar";
 import type { PendingRenewal } from "@/services/dashboard.service";
+import type { BudgetImpact } from "@/services/budget-math";
 
 export function RenewalPromptCard({ renewals }: { renewals: PendingRenewal[] }) {
   if (renewals.length === 0) return null;
@@ -36,6 +38,7 @@ function RenewalRow({ renewal }: { renewal: PendingRenewal }) {
   const [price, setPrice] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [warning, setWarning] = useState<BudgetImpact[] | null>(null);
   const [, startTransition] = useTransition();
 
   async function confirm(newPrice?: number) {
@@ -62,6 +65,7 @@ function RenewalRow({ renewal }: { renewal: PendingRenewal }) {
       );
       setAskingPrice(false);
       setPrice("");
+      setWarning(null);
       startTransition(() => router.refresh());
     } catch (err) {
       const message =
@@ -71,6 +75,37 @@ function RenewalRow({ renewal }: { renewal: PendingRenewal }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Checks budgets first; over-budget logs wait for an explicit confirm. */
+  async function confirmWithBudgetCheck(newPrice: number | undefined) {
+    if (newPrice === undefined) {
+      await confirm(undefined);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/budgets/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          price: newPrice,
+          billingCycle: renewal.billingCycle,
+          subscriptionId: renewal.subscriptionId,
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok && Array.isArray(body.data) && body.data.length > 0) {
+        setWarning(body.data as BudgetImpact[]);
+        setBusy(false);
+        return;
+      }
+    } catch {
+      /* courtesy check failed — proceed */
+    }
+    setBusy(false);
+    await confirm(newPrice);
   }
 
   return (
@@ -132,7 +167,7 @@ function RenewalRow({ renewal }: { renewal: PendingRenewal }) {
                   setError("Enter the new price first");
                   return;
                 }
-                confirm(parsed);
+                confirmWithBudgetCheck(parsed);
               }}
               disabled={busy}
               className="rounded-md bg-scu-red px-3 py-1.5 text-xs font-semibold text-white hover:bg-scu-red-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red disabled:opacity-50"
@@ -142,6 +177,42 @@ function RenewalRow({ renewal }: { renewal: PendingRenewal }) {
           </span>
         )}
       </div>
+      {warning && (
+        <div role="alertdialog" aria-label="Over budget warning" className="mt-3 w-full rounded-md border border-amber-400 bg-amber-50 p-3">
+          <p className="text-xs font-semibold text-amber-900">
+            Logging this price would put you over budget
+          </p>
+          <ul className="mt-1 space-y-0.5 text-xs text-amber-900">
+            {warning.map((i) => (
+              <li key={i.budgetId}>
+                {budgetLabel(i.category)}: {formatMoney(i.projectedMonthly)} of{" "}
+                {formatMoney(i.monthlyLimit)} limit (+{formatMoney(i.overBy)} over)
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const parsed = Number(price);
+                setWarning(null);
+                confirm(parsed);
+              }}
+              disabled={busy}
+              className="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+            >
+              Log anyway
+            </button>
+            <button
+              type="button"
+              onClick={() => setWarning(null)}
+              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </li>
   );
 }

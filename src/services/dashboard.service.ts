@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { toMonthly } from "@/lib/billing";
 import type { Subscription } from "@prisma/client";
 import type { SubscriptionDto } from "@/services/subscriptions.service";
+import { budgetStatuses } from "@/services/budgets.service";
+import type { BudgetStatusDto } from "@/services/budgets.service";
 
 export interface DashboardSubscription extends SubscriptionDto {
   unacknowledgedAlerts: number;
@@ -37,6 +39,7 @@ export interface DashboardData {
   pendingRenewals: PendingRenewal[];
   subscriptions: DashboardSubscription[];
   spendByMonth: { month: string; total: number }[];
+  budgets: BudgetStatusDto[];
 }
 
 function toDashboardSubscription(
@@ -49,6 +52,7 @@ function toDashboardSubscription(
     price,
     currency: sub.currency,
     billingCycle: sub.billingCycle,
+    category: sub.category,
     status: sub.status,
     monthlyCost: toMonthly(price, sub.billingCycle),
     nextRenewalAt: sub.nextRenewalAt,
@@ -156,6 +160,18 @@ export async function getDashboard(userId: string): Promise<DashboardData> {
     });
   }
 
+  const budgets = await prisma.budget.findMany({ where: { userId } });
+  const budgetStatusList = budgetStatuses(
+    budgets,
+    subs.map((s) => ({
+      id: s.id,
+      category: s.category,
+      price: Number(s.price),
+      billingCycle: s.billingCycle,
+      status: s.status,
+    })),
+  );
+
   return {
     totalMonthly,
     activeCount: active.length,
@@ -168,5 +184,6 @@ export async function getDashboard(userId: string): Promise<DashboardData> {
     pendingRenewals,
     subscriptions,
     spendByMonth,
+    budgets: budgetStatusList,
   };
 }

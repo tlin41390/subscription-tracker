@@ -16,6 +16,7 @@ export interface SubscriptionDto {
   price: number;
   currency: string;
   billingCycle: Subscription["billingCycle"];
+  category: Subscription["category"];
   status: Subscription["status"];
   monthlyCost: number;
   nextRenewalAt: Date;
@@ -42,6 +43,7 @@ function toDto(sub: Subscription): SubscriptionDto {
     price,
     currency: sub.currency,
     billingCycle: sub.billingCycle,
+    category: sub.category,
     status: sub.status,
     monthlyCost: toMonthly(price, sub.billingCycle),
     nextRenewalAt: sub.nextRenewalAt,
@@ -101,6 +103,7 @@ export async function createSubscription(
       price: input.price,
       currency: input.currency,
       billingCycle: input.billingCycle,
+      category: input.category,
       nextRenewalAt: input.nextRenewalAt,
       startedAt: input.startedAt ?? null,
     },
@@ -124,6 +127,7 @@ export async function updateSubscription(
     price: input.price,
     currency: input.currency,
     billingCycle: input.billingCycle,
+    category: input.category,
     status: input.status,
     nextRenewalAt: input.nextRenewalAt,
     startedAt: input.startedAt,

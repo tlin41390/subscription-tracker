@@ -7,6 +7,7 @@ import { AcknowledgeButton } from "@/components/dashboard/AcknowledgeButton";
 import { RenewalPromptCard } from "@/components/dashboard/RenewalPromptCard";
 import { SpendOverTimeChart } from "@/components/charts/SpendOverTimeChart";
 import { AddSubscriptionForm } from "@/components/subscriptions/AddSubscriptionForm";
+import { BudgetBar } from "@/components/budgets/BudgetBar";
 
 export const dynamic = "force-dynamic";
 
@@ -76,6 +77,39 @@ export default async function DashboardPage() {
         <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
           <SpendOverTimeChart data={data.spendByMonth} />
         </div>
+      </section>
+
+      <section aria-labelledby="budgets-heading">
+        <div className="flex items-center justify-between">
+          <h2 id="budgets-heading" className="text-lg font-semibold">
+            Budgets
+          </h2>
+          <Link
+            href="/budgets"
+            className="text-sm text-scu-red underline hover:text-scu-red-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red"
+          >
+            Manage budgets
+          </Link>
+        </div>
+        {data.budgets.length === 0 ? (
+          <p className="mt-3 rounded-lg border border-gray-200 bg-white p-6 text-sm text-gray-600">
+            No budgets yet — set a monthly cap to keep spend in check.
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-4 rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
+            {data.budgets.map((b) => (
+              <li key={b.id}>
+                <BudgetBar
+                  category={b.category}
+                  monthlyLimit={b.monthlyLimit}
+                  monthlySpend={b.monthlySpend}
+                  percent={b.percent}
+                  over={b.over}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <RenewalPromptCard renewals={data.pendingRenewals} />

@@ -8,6 +8,16 @@ export const BILLING_CYCLES = [
   "YEARLY",
 ] as const;
 
+export const SUBSCRIPTION_CATEGORIES = [
+  "STREAMING",
+  "MUSIC",
+  "GAMING",
+  "FITNESS",
+  "FOOD",
+  "LEARNING",
+  "OTHER",
+] as const;
+
 export const SUBSCRIPTION_STATUSES = ["ACTIVE", "PAUSED", "CANCELLED"] as const;
 
 export const createSubscriptionSchema = z.object({
@@ -18,6 +28,7 @@ export const createSubscriptionSchema = z.object({
     .max(1_000_000, "Price is unreasonably large"),
   currency: z.string().trim().length(3, "Currency must be a 3-letter code").default("USD"),
   billingCycle: z.enum(BILLING_CYCLES, "Unsupported billing cycle").default("MONTHLY"),
+  category: z.enum(SUBSCRIPTION_CATEGORIES, "Unsupported category").default("OTHER"),
   nextRenewalAt: z.coerce.date("nextRenewalAt must be a valid date"),
   startedAt: z.coerce.date("startedAt must be a valid date").optional(),
 });
