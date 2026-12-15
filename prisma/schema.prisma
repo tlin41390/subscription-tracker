@@ -35,6 +35,11 @@ enum PriceChangeSource {
   DETECTED
 }
 
+enum ImportBatchStatus {
+  CONFIRMED
+  UNDONE
+}
+
 model User {
   id            String    @id @default(cuid())
   email         String    @unique
@@ -49,6 +54,7 @@ model User {
   subscriptions Subscription[]
   accounts      Account[]
   sessions      Session[]
+  importBatches ImportBatch[]
 }
 
 // Standard Auth.js adapter models (JWT sessions are used, so Session
@@ -100,11 +106,15 @@ model Subscription {
   updatedAt     DateTime           @updatedAt
 
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importBatch  ImportBatch?  @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
   charges      Charge[]
   priceChanges PriceChange[]
 
+  importBatchId String?
+
   @@index([userId])
   @@index([userId, status])
+  @@index([importBatchId])
 }
 
 model Charge {
@@ -117,9 +127,13 @@ model Charge {
   createdAt      DateTime     @default(now())
 
   subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  importBatch  ImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+
+  importBatchId String?
 
   @@index([subscriptionId])
   @@index([subscriptionId, chargedAt(sort: Desc)])
+  @@index([importBatchId])
 }
 
 model PriceChange {
@@ -136,4 +150,20 @@ model PriceChange {
 
   @@index([subscriptionId])
   @@index([subscriptionId, effectiveDate(sort: Desc)])
+}
+
+model ImportBatch {
+  id          String            @id @default(cuid())
+  userId      String
+  filename    String
+  contentHash String
+  rowCount    Int
+  status      ImportBatchStatus @default(CONFIRMED)
+  createdAt   DateTime          @default(now())
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  charges  Charge[]
+  subscription Subscription[]
+
+  @@index([userId])
 }
