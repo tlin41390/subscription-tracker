@@ -119,7 +119,14 @@ function priceAt(spec, date) {
 }
 
 async function main() {
-  await prisma.user.deleteMany({ where: { email: DEMO_EMAIL } });
+  // Idempotent: on a database that already has the demo data, seed is a
+  // no-op so records created while demoing survive container restarts.
+  // Delete the demo user (or the whole volume) to reseed from scratch.
+  const existing = await prisma.user.findUnique({ where: { email: DEMO_EMAIL } });
+  if (existing) {
+    console.log(`Seed skipped: demo user ${DEMO_EMAIL} already exists.`);
+    return;
+  }
   const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
   const user = await prisma.user.create({
     data: {

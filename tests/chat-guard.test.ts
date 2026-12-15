@@ -38,6 +38,22 @@ describe("chatRequestSchema", () => {
     });
     expect(badRole.success).toBe(false);
   });
+
+  it("truncates over-long history turns instead of rejecting them", () => {
+    const longReply = "x".repeat(10_000); // e.g. a long markdown-table answer
+    const parsed = chatRequestSchema.safeParse({
+      message: "and which changed most recently?",
+      history: [
+        { role: "user", content: "show the price changes" },
+        { role: "assistant", content: longReply },
+      ],
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.history[1].content.length).toBeLessThanOrEqual(4000);
+      expect(parsed.data.history[0].content).toBe("show the price changes");
+    }
+  });
 });
 
 describe("RateLimiter", () => {

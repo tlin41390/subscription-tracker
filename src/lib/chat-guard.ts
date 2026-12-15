@@ -7,6 +7,10 @@ import { z } from "zod";
  */
 
 export const CHAT_MAX_MESSAGE_CHARS = 1000;
+// History turns are advisory context: over-long entries (e.g. a long
+// markdown-table answer) are truncated, never rejected — otherwise the
+// follow-up question in the same thread would always fail validation.
+export const CHAT_HISTORY_TURN_CHARS = 4000;
 export const CHAT_MAX_HISTORY_MESSAGES = 12; // alternating user/assistant turns
 export const CHAT_MAX_TOOL_ROUNDS = 5;
 export const CHAT_RATE_LIMIT = 10; // requests
@@ -22,7 +26,10 @@ export const chatRequestSchema = z.object({
     .array(
       z.object({
         role: z.enum(["user", "assistant"]),
-        content: z.string().max(CHAT_MAX_MESSAGE_CHARS),
+        content: z
+          .string()
+          .max(100_000, "History turn is unreasonably long")
+          .transform((t) => t.slice(0, CHAT_HISTORY_TURN_CHARS)),
       }),
     )
     .max(CHAT_MAX_HISTORY_MESSAGES, "Conversation is too long — start a new chat"),

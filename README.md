@@ -97,6 +97,19 @@ and 8 price increases** across ~2 years of history (Netflix and Disney+ were
 raised twice; Adobe quarterly and Prime yearly show cycle jumps; Hulu is
 cancelled-but-retained). Every historical charge is stamped with the price in
 effect on that date, so charts show real step patterns where prices rose.
+It runs only when the demo user is absent, so records you create while
+demoing survive restarts; delete the demo user or the `subtracker_postgres-data`
+volume to reseed from scratch.
+
+**Persistence across restarts** — records live in the named volume
+`subtracker_postgres-data`, which `docker compose down` keeps. Verify with:
+
+```bash
+# create something (e.g. a budget via the UI), then:
+docker compose down && docker compose up -d --build app
+# sign in again and confirm the record is still there
+# (docker compose down -v would erase the volume and reseed from scratch)
+```
 
 ## Local access URLs
 
@@ -282,7 +295,7 @@ curl -s "$BASE?status=ACTIVE" | jq                               # gone from act
 **5. Run the test suite**
 
 ```bash
-npm test      # 47 unit tests: price-change detection, billing math, CSV parsing + recurring-merchant detection, budget math, chat input guards + rate limiter
+npm test      # 48 unit tests: price-change detection, billing math, CSV parsing + recurring-merchant detection, budget math, chat input guards + rate limiter
 npm run lint
 npx tsc --noEmit
 ```

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { useToast } from "@/components/ui/ToastProvider";
 
 interface Turn {
@@ -26,7 +28,6 @@ export function ChatClient() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lastTools, setLastTools] = useState<string[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -49,11 +50,19 @@ export function ChatClient() {
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(body?.error?.message ?? "The assistant could not answer");
+        const details: { path: string; message: string }[] | undefined =
+          body?.error?.details;
+        const detailText = details
+          ?.map((d) => `${d.path ? `${d.path}: ` : ""}${d.message}`)
+          .join("; ");
+        throw new Error(
+          [body?.error?.message ?? "The assistant could not answer", detailText]
+            .filter(Boolean)
+            .join(" — "),
+        );
       }
       const data = body.data as ChatResponse;
       setTurns((t) => [...t, { role: "assistant", content: data.reply }]);
-      setLastTools([...new Set(data.toolCalls.map((c) => c.name))]);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Network error — try again";
       setError(message);
@@ -95,13 +104,44 @@ export function ChatClient() {
             className={`flex ${turn.role === "user" ? "justify-end" : "justify-start"}`}
           >
             <div
-              className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-sm ${
+              className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${
                 turn.role === "user"
-                  ? "rounded-br-sm bg-scu-red text-white"
-                  : "rounded-bl-sm bg-gray-100 text-gray-900"
+                  ? "whitespace-pre-wrap rounded-br-sm bg-scu-red text-white"
+                  : "chat-markdown rounded-bl-sm bg-gray-100 text-gray-900"
               }`}
             >
-              {turn.content}
+              {turn.role === "user" ? turn.content : (
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    table: (props) => (
+                      <table className="my-2 w-full border-collapse text-left text-xs" {...props} />
+                    ),
+                    th: (props) => (
+                      <th
+                        className="border border-gray-300 bg-gray-200 px-2 py-1 font-semibold"
+                        {...props}
+                      />
+                    ),
+                    td: (props) => (
+                      <td className="border border-gray-300 px-2 py-1 align-top" {...props} />
+                    ),
+                    ul: (props) => <ul className="my-1.5 list-disc space-y-0.5 pl-5" {...props} />,
+                    ol: (props) => <ol className="my-1.5 list-decimal space-y-0.5 pl-5" {...props} />,
+                    p: (props) => <p className="my-1 first:mt-0 last:mb-0" {...props} />,
+                    a: (props) => (
+                      <a
+                        className="text-scu-red underline focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        {...props}
+                      />
+                    ),
+                  }}
+                >
+                  {turn.content}
+                </ReactMarkdown>
+              )}
             </div>
           </div>
         ))}
@@ -114,12 +154,6 @@ export function ChatClient() {
         )}
         <div ref={bottomRef} />
       </div>
-
-      {lastTools.length > 0 && (
-        <p className="border-t border-gray-100 px-4 pt-2 text-xs text-gray-400">
-          Last answer used: {lastTools.join(", ")}
-        </p>
-      )}
 
       <form
         onSubmit={(e) => {

@@ -33,6 +33,9 @@ export function BudgetsClient({ initialBudgets }: { initialBudgets: BudgetView[]
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // React nulls e.currentTarget after the synchronous part of the handler,
+    // so capture the form now for the post-await reset.
+    const form = e.currentTarget;
     setError(null);
     const raw = new FormData(e.currentTarget);
     const category = String(raw.get("category") ?? "");
@@ -54,7 +57,7 @@ export function BudgetsClient({ initialBudgets }: { initialBudgets: BudgetView[]
       const body = await res.json().catch(() => null);
       if (!res.ok) throw new Error(body?.error?.message ?? "Could not save budget");
       toast("success", res.status === 201 ? "Budget set" : "Budget updated");
-      e.currentTarget.reset();
+      form.reset();
       await refresh();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Network error — try again";
