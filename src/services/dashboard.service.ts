@@ -18,6 +18,15 @@ export interface DashboardAlert {
   effectiveDate: Date;
 }
 
+export interface PendingRenewal {
+  subscriptionId: string;
+  name: string;
+  dueAt: Date;
+  currentPrice: number;
+  currency: string;
+  billingCycle: Subscription["billingCycle"];
+}
+
 export interface DashboardData {
   totalMonthly: number;
   activeCount: number;
@@ -25,7 +34,9 @@ export interface DashboardData {
   unacknowledgedCount: number;
   biggest: { id: string; name: string; monthlyCost: number } | null;
   alerts: DashboardAlert[];
+  pendingRenewals: PendingRenewal[];
   subscriptions: DashboardSubscription[];
+  spendByMonth: { month: string; total: number }[];
 }
 
 function toDashboardSubscription(
@@ -90,6 +101,61 @@ export async function getDashboard(userId: string): Promise<DashboardData> {
     effectiveDate: pc.effectiveDate,
   }));
 
+  const now = new Date();
+  const overdueCandidates = subs.filter(
+    (s) => s.status === "ACTIVE" && s.nextRenewalAt < now,
+  );
+  let pendingRenewals: PendingRenewal[] = [];
+  if (overdueCandidates.length > 0) {
+    const lastCharges = await prisma.charge.groupBy({
+      by: ["subscriptionId"],
+      _max: { chargedAt: true },
+      where: { subscription: { userId } },
+    });
+    const lastBySub = new Map(
+      lastCharges.map((c) => [c.subscriptionId, c._max.chargedAt]),
+    );
+    pendingRenewals = overdueCandidates
+      .filter((s) => {
+        const last = lastBySub.get(s.id);
+        return !last || last < s.nextRenewalAt;
+      })
+      .map((s) => ({
+        subscriptionId: s.id,
+        name: s.name,
+        dueAt: s.nextRenewalAt,
+        currentPrice: Number(s.price),
+        currency: s.currency,
+        billingCycle: s.billingCycle,
+      }))
+      .sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());
+  }
+
+  // Actual spend per month over the trailing 12 months (from logged charges).
+  const windowStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1),
+  );
+  const charges = await prisma.charge.findMany({
+    where: { subscription: { userId }, chargedAt: { gte: windowStart } },
+    select: { amount: true, chargedAt: true },
+  });
+  const byMonth = new Map<string, number>();
+  for (const charge of charges) {
+    const key = `${charge.chargedAt.getUTCFullYear()}-${String(
+      charge.chargedAt.getUTCMonth() + 1,
+    ).padStart(2, "0")}`;
+    byMonth.set(key, (byMonth.get(key) ?? 0) + Number(charge.amount));
+  }
+  const spendByMonth: DashboardData["spendByMonth"] = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    spendByMonth.push({
+      month: key,
+      total: Math.round((byMonth.get(key) ?? 0) * 100) / 100,
+    });
+  }
+
   return {
     totalMonthly,
     activeCount: active.length,
@@ -99,6 +165,8 @@ export async function getDashboard(userId: string): Promise<DashboardData> {
       ? { id: biggest.id, name: biggest.name, monthlyCost: biggest.monthlyCost }
       : null,
     alerts,
+    pendingRenewals,
     subscriptions,
+    spendByMonth,
   };
 }

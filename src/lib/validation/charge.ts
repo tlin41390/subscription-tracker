@@ -13,3 +13,13 @@ export const createChargeSchema = z.object({
 });
 
 export type CreateChargeInput = z.output<typeof createChargeSchema>;
+
+export const confirmRenewalSchema = z.object({
+  newPrice: z
+    .number("New price must be a number")
+    .nonnegative("New price cannot be negative")
+    .max(1_000_000, "New price is unreasonably large")
+    .optional(),
+});
+
+export type ConfirmRenewalInput = z.output<typeof confirmRenewalSchema>;

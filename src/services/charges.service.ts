@@ -2,8 +2,12 @@ import "server-only";
 import type { Charge, PriceChange } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { AppError } from "@/lib/errors";
+import { advanceRenewal } from "@/lib/billing";
 import { detectPriceChange } from "@/services/price-detection";
-import type { CreateChargeInput } from "@/lib/validation/charge";
+import type {
+  ConfirmRenewalInput,
+  CreateChargeInput,
+} from "@/lib/validation/charge";
 
 export interface ChargeDto {
   id: string;
@@ -96,6 +100,97 @@ export async function listCharges(
     take,
   });
   return charges.map(toChargeDto);
+}
+
+export async function confirmRenewal(
+  userId: string,
+  subscriptionId: string,
+  input: ConfirmRenewalInput,
+): Promise<{
+  charge: ChargeDto;
+  priceChange: ChargeWithDetection["priceChange"];
+  subscription: { price: number; nextRenewalAt: Date };
+}> {
+  return prisma.$transaction(async (tx) => {
+    const sub = await tx.subscription.findFirst({
+      where: { id: subscriptionId, userId },
+    });
+    if (!sub) throw AppError.notFound("Subscription");
+    if (sub.status !== "ACTIVE") {
+      throw new AppError(
+        409,
+        "CONFLICT",
+        "Only active subscriptions can confirm renewals",
+      );
+    }
+    const now = new Date();
+    if (sub.nextRenewalAt >= now) {
+      throw new AppError(
+        409,
+        "CONFLICT",
+        "Renewal date has not passed yet — nothing to confirm",
+      );
+    }
+
+    const prior = await tx.charge.findFirst({
+      where: { subscriptionId: sub.id, chargedAt: { lte: sub.nextRenewalAt } },
+      orderBy: [{ chargedAt: "desc" }, { createdAt: "desc" }],
+      select: { amount: true },
+    });
+
+    const amount = input.newPrice ?? Number(sub.price);
+    const charge = await tx.charge.create({
+      data: {
+        subscriptionId: sub.id,
+        amount,
+        currency: sub.currency,
+        status: "PAID",
+        chargedAt: sub.nextRenewalAt,
+      },
+    });
+
+    const detection = detectPriceChange(
+      prior ? { amount: Number(prior.amount) } : null,
+      amount,
+    );
+
+    let priceChange: PriceChange | null = null;
+    if (detection) {
+      priceChange = await tx.priceChange.create({
+        data: {
+          subscriptionId: sub.id,
+          oldPrice: detection.oldPrice,
+          newPrice: detection.newPrice,
+          effectiveDate: sub.nextRenewalAt,
+          source: "DETECTED",
+        },
+      });
+    }
+
+    const updated = await tx.subscription.update({
+      where: { id: sub.id },
+      data: {
+        price: input.newPrice,
+        nextRenewalAt: advanceRenewal(sub.nextRenewalAt, sub.billingCycle),
+      },
+    });
+
+    return {
+      charge: toChargeDto(charge),
+      priceChange: priceChange
+        ? {
+            id: priceChange.id,
+            oldPrice: Number(priceChange.oldPrice),
+            newPrice: Number(priceChange.newPrice),
+            effectiveDate: priceChange.effectiveDate,
+          }
+        : null,
+      subscription: {
+        price: Number(updated.price),
+        nextRenewalAt: updated.nextRenewalAt,
+      },
+    };
+  });
 }
 
 function toChargeDto(charge: Charge): ChargeDto {
