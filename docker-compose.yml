@@ -38,6 +38,9 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/subtracker?schema=public
       AUTH_SECRET: dev-only-secret-replace-before-deploying
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
     ports:
       - "3000:3000"
     depends_on:
@@ -45,6 +48,18 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  # One-off Linux container for tsc/lint/tests — keeps node_modules
+  # OS-pure (run from WSL or Windows: `docker compose --profile tools
+  # run --rm tools npm test`).
+  tools:
+    build:
+      context: .
+      target: builder
+    profiles: ["tools"]
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/subtracker?schema=public
+      AUTH_SECRET: dev-only-secret-replace-before-deploying
 
 volumes:
   postgres-data:

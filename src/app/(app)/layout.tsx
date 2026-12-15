@@ -36,6 +36,14 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
                   </Link>
                 </li>
                 <li>
+                  <Link
+                    href="/chat"
+                    className="text-gray-700 hover:text-scu-red focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red"
+                  >
+                    Chat
+                  </Link>
+                </li>
+                <li>
                   <form action={signOutAction}>
                     <button
                       type="submit"
