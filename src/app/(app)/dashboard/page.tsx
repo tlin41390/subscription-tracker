@@ -1,15 +1,17 @@
 import Link from "next/link";
-import { getCurrentUserId } from "@/lib/auth";
+import { requireUserId } from "@/lib/auth";
 import { getDashboard } from "@/services/dashboard.service";
 import { formatMoney, formatDate, CYCLE_LABELS } from "@/lib/format";
 import { StatusBadge, AlertBadge } from "@/components/ui/Badges";
 import { AcknowledgeButton } from "@/components/dashboard/AcknowledgeButton";
+import { RenewalPromptCard } from "@/components/dashboard/RenewalPromptCard";
+import { SpendOverTimeChart } from "@/components/charts/SpendOverTimeChart";
 import { AddSubscriptionForm } from "@/components/subscriptions/AddSubscriptionForm";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const userId = await getCurrentUserId();
+  const userId = await requireUserId();
   const data = await getDashboard(userId);
 
   if (data.subscriptionCount === 0) {
@@ -67,6 +69,17 @@ export default async function DashboardPage() {
         </dl>
       </section>
 
+      <section aria-labelledby="spend-heading">
+        <h2 id="spend-heading" className="text-lg font-semibold">
+          Monthly spend (last 12 months)
+        </h2>
+        <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+          <SpendOverTimeChart data={data.spendByMonth} />
+        </div>
+      </section>
+
+      <RenewalPromptCard renewals={data.pendingRenewals} />
+
       {data.alerts.length > 0 && (
         <section
           aria-labelledby="alerts-heading"
@@ -85,7 +98,7 @@ export default async function DashboardPage() {
                   <p className="text-sm font-medium">
                     <Link
                       href={`/subscriptions/${alert.subscriptionId}`}
-                      className="text-blue-700 underline hover:text-blue-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      className="text-scu-red underline hover:text-scu-red-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red"
                     >
                       {alert.subscriptionName}
                     </Link>{" "}
@@ -136,7 +149,7 @@ export default async function DashboardPage() {
                   <td className="px-4 py-3 font-medium">
                     <Link
                       href={`/subscriptions/${sub.id}`}
-                      className="text-blue-700 underline hover:text-blue-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                      className="text-scu-red underline hover:text-scu-red-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red"
                     >
                       {sub.name}
                     </Link>

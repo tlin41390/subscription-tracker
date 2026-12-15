@@ -2,10 +2,13 @@
 // `docker compose up` via the migrate service). Re-running replaces the
 // demo user's data; other users are untouched.
 const { PrismaClient } = require("@prisma/client");
+const bcrypt = require("bcryptjs");
 
 const prisma = new PrismaClient();
 
 const DEMO_EMAIL = "demo@student.edu";
+const DEMO_USERNAME = "demo";
+const DEMO_PASSWORD = "demo1234";
 const DEMO_NAME = "Demo Student";
 const RENEWAL_DAY = 15; // fixed safe day-of-month (UTC) to dodge month-length bugs
 
@@ -24,54 +27,70 @@ function addCycle(date, cycle) {
   return next;
 }
 
+// Long, realistic histories: several subscriptions carry two price increases
+// over ~two years so dashboards and charts have real step patterns to show.
 const SUBSCRIPTIONS = [
   {
     name: "Netflix Standard",
     billingCycle: "MONTHLY",
     initialPrice: 12.99,
-    startedAgoMonths: 14,
+    startedAgoMonths: 26,
     status: "ACTIVE",
-    priceChanges: [{ oldPrice: 12.99, newPrice: 15.49, monthsAgo: 5 }],
+    priceChanges: [
+      { oldPrice: 12.99, newPrice: 15.49, monthsAgo: 14 },
+      { oldPrice: 15.49, newPrice: 17.99, monthsAgo: 5 },
+    ],
   },
   {
-    name: "Disney+ Basic",
+    name: "Disney+ Premium",
     billingCycle: "MONTHLY",
     initialPrice: 7.99,
-    startedAgoMonths: 12,
+    startedAgoMonths: 24,
     status: "ACTIVE",
-    priceChanges: [{ oldPrice: 7.99, newPrice: 9.99, monthsAgo: 3 }],
+    priceChanges: [
+      { oldPrice: 7.99, newPrice: 9.99, monthsAgo: 12 },
+      { oldPrice: 9.99, newPrice: 10.99, monthsAgo: 4 },
+    ],
   },
   {
     name: "Spotify Premium (Student)",
     billingCycle: "MONTHLY",
-    initialPrice: 5.99,
-    startedAgoMonths: 10,
+    initialPrice: 4.99,
+    startedAgoMonths: 20,
     status: "ACTIVE",
-    priceChanges: [],
+    priceChanges: [{ oldPrice: 4.99, newPrice: 5.99, monthsAgo: 11 }],
+  },
+  {
+    name: "Hulu",
+    billingCycle: "MONTHLY",
+    initialPrice: 9.99,
+    startedAgoMonths: 25,
+    status: "CANCELLED",
+    cancelledAgoMonths: 2,
+    priceChanges: [{ oldPrice: 9.99, newPrice: 11.99, monthsAgo: 9 }],
   },
   {
     name: "Adobe Creative Cloud",
     billingCycle: "QUARTERLY",
     initialPrice: 59.99,
-    startedAgoMonths: 12,
+    startedAgoMonths: 24,
     status: "ACTIVE",
-    priceChanges: [],
+    priceChanges: [{ oldPrice: 59.99, newPrice: 69.99, monthsAgo: 7 }],
   },
   {
     name: "Amazon Prime Student",
     billingCycle: "YEARLY",
     initialPrice: 89.0,
-    startedAgoMonths: 11,
+    startedAgoMonths: 25,
     status: "ACTIVE",
-    priceChanges: [],
+    priceChanges: [{ oldPrice: 89.0, newPrice: 99.0, monthsAgo: 10 }],
   },
   {
-    name: "Hulu",
+    name: "iCloud+ 200GB",
     billingCycle: "MONTHLY",
-    initialPrice: 11.99,
-    startedAgoMonths: 13,
-    status: "CANCELLED",
-    cancelledAgoMonths: 2,
+    initialPrice: 2.99,
+    startedAgoMonths: 22,
+    status: "ACTIVE",
     priceChanges: [],
   },
 ];
@@ -86,7 +105,15 @@ function priceAt(spec, date) {
 
 async function main() {
   await prisma.user.deleteMany({ where: { email: DEMO_EMAIL } });
-  const user = await prisma.user.create({ data: { email: DEMO_EMAIL, name: DEMO_NAME } });
+  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
+  const user = await prisma.user.create({
+    data: {
+      email: DEMO_EMAIL,
+      username: DEMO_USERNAME,
+      passwordHash,
+      name: DEMO_NAME,
+    },
+  });
 
   let chargeCount = 0;
   let priceChangeCount = 0;
@@ -153,12 +180,14 @@ async function main() {
       data: { nextRenewalAt: cancelledAt ?? cursor },
     });
 
-    console.log(`  ${spec.name}: ${charges.length} charges, ${spec.priceChanges.length} price change(s)`);
+    console.log(
+      `  ${spec.name}: ${charges.length} charges, ${spec.priceChanges.length} price change(s)`
+    );
   }
 
   console.log(
-    `Seed complete for ${DEMO_EMAIL}: ${SUBSCRIPTIONS.length} subscriptions, ` +
-      `${priceChangeCount} price changes, ${chargeCount} charges.`
+    `Seed complete for ${DEMO_EMAIL} (password: ${DEMO_PASSWORD}): ` +
+      `${SUBSCRIPTIONS.length} subscriptions, ${priceChangeCount} price changes, ${chargeCount} charges.`
   );
 }
 

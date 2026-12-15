@@ -38,9 +38,10 @@ membership services on a budget.
 | Database | PostgreSQL 16 (Docker, named volume) |
 | ORM | Prisma 6 (`Decimal` money columns, enum-backed cycles/statuses) |
 | Validation | Zod 4 — server-authoritative; client reuses the same schemas |
-| Tests | Vitest (unit tests for price-increase detection) |
+| Tests | Vitest (unit tests for price-increase detection + cycle math) |
+| Charts | Recharts (spend-over-time, per-subscription price timeline) |
+| Auth | Auth.js v5 — credentials (email **or** username + password), JWT sessions, Prisma adapter |
 | Runtime | Node.js 20+ (24 recommended), Docker Desktop or docker-ce |
-| Auth | *Placeholder for now* — API calls resolve the seeded demo user; Auth.js wiring is pending |
 
 ## Environment variables
 
@@ -49,7 +50,7 @@ Copy `.env.example` to `.env` (gitignored — real secrets stay local):
 | Variable | Safe example value | Used by |
 | --- | --- | --- |
 | `DATABASE_URL` | `postgresql://postgres:postgres@localhost:5433/subtracker?schema=public` | Prisma CLI, dev server |
-| `AUTH_SECRET` | any long random string (`openssl rand -base64 32`) | reserved for Auth.js wiring |
+| `AUTH_SECRET` | any long random string (`openssl rand -base64 32`) | Auth.js JWT signing |
 
 The Docker stack uses these **internal** values (set in `docker-compose.yml`,
 overridden only if you edit it): Postgres user/password `postgres`, database
@@ -87,19 +88,21 @@ npm run db:studio      # browse data in Prisma Studio
 npx prisma migrate deploy   # apply committed migrations (what the Docker migrate service runs)
 ```
 
-The seed creates **demo@student.edu** with 6 subscriptions and 58 charges:
-Netflix and Disney+ each carry a real price increase (`PriceChange` rows),
-Adobe is quarterly, Prime is yearly, Hulu is cancelled-but-retained. Every
-historical charge is stamped with the price in effect on that date, so
-history visibly steps up where prices rose.
+The seed creates the **demo user** — sign in with `demo@student.edu` (or
+username `demo`) / password `demo1234` — with **7 subscriptions, 133 charges,
+and 8 price increases** across ~2 years of history (Netflix and Disney+ were
+raised twice; Adobe quarterly and Prime yearly show cycle jumps; Hulu is
+cancelled-but-retained). Every historical charge is stamped with the price in
+effect on that date, so charts show real step patterns where prices rose.
 
 ## Local access URLs
 
 | URL | What |
 | --- | --- |
-| `http://localhost:3000` | redirects to `/dashboard` |
-| `http://localhost:3000/dashboard` | summary cards, price alerts, subscription table |
-| `http://localhost:3000/subscriptions/{id}` | detail: price changes + charge history |
+| `http://localhost:3000` | redirects to `/login` (or `/dashboard` when signed in) |
+| `http://localhost:3000/login`, `/register` | sign in / create account |
+| `http://localhost:3000/dashboard` | summary cards, spend chart, renewal prompts, price alerts, subscription table |
+| `http://localhost:3000/subscriptions/{id}` | detail: price-over-time chart, price changes, charge history |
 | `http://localhost:5433` | PostgreSQL (host access, e.g. for psql/DBeaver) |
 
 ## API overview
@@ -107,20 +110,31 @@ history visibly steps up where prices rose.
 All responses use a consistent envelope: success `{"data": …}`, error
 `{"error": {"code", "message", "details"?}}`. Validation failures return
 **400** with per-field details; missing/foreign records return **404**;
-creates return **201**; soft deletes return **204**.
+creates return **201**; soft deletes return **204**. **All `/api/*` endpoints
+(except the Auth.js routes) require a session and return 401 otherwise.**
 
 | Method & path | Purpose |
 | --- | --- |
+| `ANY /api/auth/[...nextauth]` | Auth.js: sign in/out, CSRF, session |
 | `GET /api/subscriptions?status=&sort=&order=` | list (adds computed `monthlyCost`) |
 | `POST /api/subscriptions` | create |
 | `GET /api/subscriptions/[id]` | detail incl. price changes |
 | `PATCH /api/subscriptions/[id]` | update; price change auto-logs a PriceChange |
 | `DELETE /api/subscriptions/[id]` | soft delete (status → CANCELLED) |
 | `POST /api/subscriptions/[id]/charges` | log charge; detects increase vs. prior charge, conditionally creates PriceChange in the same transaction |
-| `GET /api/dashboard` | totals, biggest sub, unacknowledged alerts |
+| `POST /api/subscriptions/[id]/confirm-renewal` | confirm a passed-due renewal (optional `{ "newPrice": n }`); logs the charge, detects increases, rolls the renewal date forward — one transaction |
+| `GET /api/dashboard` | totals, biggest sub, unacknowledged alerts, pending renewals, 12-month spend series |
 | `POST /api/price-changes/[id]/acknowledge` | acknowledge a price alert (idempotent) |
 
+Registration happens through the `/register` page (server action) and takes
+email, username (unique, 3–30 chars), and password (min 8, bcrypt-hashed).
+
 ## Reproducing the primary workflows
+
+**0. Sign in** — open `http://localhost:3000` (redirects to `/login`) and use
+the demo account (`demo@student.edu` / `demo1234`), or register a fresh
+account at `/register` (new accounts start empty). Without a session, page
+visits redirect to `/login` and API calls return 401.
 
 **1. Track a subscription and see it on the dashboard**
 
@@ -152,6 +166,22 @@ PC_ID=<priceChange.id from the previous response>
 curl -s -X POST "http://localhost:3000/api/price-changes/$PC_ID/acknowledge" | jq
 ```
 
+**2b. Renewal confirmation loop (no charge logging discipline required)**
+
+The dashboard shows a **Confirm renewals** card whenever a subscription's
+renewal date has passed without a matching charge:
+
+```bash
+# "Charged at same price" — logs the charge at the current price:
+curl -s -X POST "$BASE/$ID/confirm-renewal" | jq
+# "Price changed" — logs the new amount; an increase creates a DETECTED alert:
+curl -s -X POST "$BASE/$ID/confirm-renewal" -H "Content-Type: application/json" \
+  -d '{"newPrice":17.99}' | jq
+```
+
+Both roll `nextRenewalAt` forward one cycle; confirming again before the next
+due date returns 409.
+
 **3. Review history for one subscription** — open
 `http://localhost:3000/subscriptions/$ID` (price-change timeline + charge
 history), or `GET $BASE/$ID`.
@@ -178,9 +208,25 @@ erDiagram
     USER {
         string id PK
         string email UK
+        string username UK "nullable; set on registration"
+        string passwordHash "bcrypt; null for future OAuth users"
         string name
+        datetime emailVerified
+        string image
         datetime createdAt
         datetime updatedAt
+    }
+    ACCOUNT {
+        string id PK
+        string userId FK
+        string provider
+        string providerAccountId "unique per provider"
+    }
+    SESSION {
+        string id PK
+        string sessionToken UK
+        string userId FK
+        datetime expires
     }
     SUBSCRIPTION {
         string id PK
@@ -217,6 +263,8 @@ erDiagram
     }
 
     USER ||--o{ SUBSCRIPTION : "owns (cascade)"
+    USER ||--o{ ACCOUNT : "Auth.js (cascade)"
+    USER ||--o{ SESSION : "Auth.js (cascade)"
     SUBSCRIPTION ||--o{ CHARGE : "billed (cascade)"
     SUBSCRIPTION ||--o{ PRICE_CHANGE : "records (cascade)"
 ```
@@ -230,16 +278,16 @@ softly (`status = CANCELLED`), so charge/price history survives.
 ```mermaid
 flowchart LR
     subgraph browser["Browser"]
+        AUTH["(auth) pages<br/>/login · /register<br/>server actions"]
         PAGES["RSC pages<br/>/dashboard · /subscriptions/[id]<br/>loading.tsx / error.tsx states"]
-        CC["Client components<br/>AddSubscriptionForm · AcknowledgeButton<br/>ToastProvider (aria-live)"]
+        CC["Client components<br/>AddSubscriptionForm · AcknowledgeButton<br/>RenewalPromptCard · recharts charts"]
     end
 
     subgraph app["app container (Next.js standalone, non-root)"]
-        HANDLERS["Route handlers (thin)<br/>route() wrapper: session check →<br/>Zod validation → service → envelope"]
+        NEXTAUTH["Auth.js v5<br/>credentials provider (email or username +<br/>bcrypt), JWT sessions, Prisma adapter"]
+        HANDLERS["Route handlers (thin)<br/>route() wrapper: session check →<br/>Zod validation → service → envelope<br/>401 without session"]
         ENVELOPE["ok()/fail()<br/>{data} / {error:{code,message,details}}<br/>400 · 404 · 409 · 500"]
-        SERVICES["Services (server-only)<br/>subscriptions · charges · dashboard · price-changes"]
-        DETECT["price-detection.ts<br/>pure increase detector"]
-        BILLING["billing.ts<br/>toMonthly() normalization"]
+        SERVICES["Services (server-only)<br/>subscriptions · charges · dashboard ·<br/>price-changes · price-detection · billing"]
         PRISMA["Prisma Client singleton"]
     end
 
@@ -248,31 +296,38 @@ flowchart LR
         PG[("PostgreSQL 16<br/>named volume subtracker_postgres-data")]
     end
 
+    AUTH -- "signIn/signOut" --> NEXTAUTH
+    AUTH -- "register: bcrypt hash +<br/>user create, auto sign-in" --> PRISMA
     CC -- "fetch JSON<br/>POST/PATCH/DELETE" --> HANDLERS
-    PAGES -- "calls directly (no HTTP)" --> SERVICES
+    PAGES -- "requireUserId():<br/>redirect to /login if signed out" --> SERVICES
     HANDLERS --> ENVELOPE
     HANDLERS --> SERVICES
-    SERVICES --> BILLING
-    SERVICES --> DETECT
+    NEXTAUTH --> PRISMA
     SERVICES --> PRISMA
     PRISMA -- "SQL" --> PG
-    MIGRATE -- "migrations + seed" --> PG
+    MIGRATE -- "migrations + seed (demo user,<br/>2-year multi-increase history)" --> PG
     CC <--> PAGES
 ```
 
 Notes on the shape:
 
+- **Auth**: Auth.js v5 with the credentials provider — sign-in accepts email
+  *or* username, passwords are bcrypt-hashed, sessions are JWTs in an
+  `authjs.session-token` HttpOnly cookie. Server components use
+  `requireUserId()` (redirect to `/login`); route handlers use
+  `getCurrentUserId()` (JSON 401). Registration is a server action that
+  hashes the password, creates the user, and signs them in.
 - **Route handlers are thin.** The shared `route()` wrapper maps `AppError`
   to status codes and unexpected errors to a generic 500, so handlers stay
   ~10 lines.
 - **Server components call the service layer directly** (no HTTP hop) for
   initial render; client components mutate via the JSON API and call
-  `router.refresh()`.
+  `router.refresh()`. Charts are client-only recharts fed with
+  server-computed series (dashboard: monthly spend totals; detail:
+  per-subscription step line of charged amounts).
 - **Business rules live in services** — ownership scoping (`where: { userId }`),
-  cycle normalization (`toMonthly`), and the transactional
+  cycle normalization (`toMonthly`), renewal advancement, and the transactional
   charge → increase-detection → PriceChange flow.
-- **Auth is a placeholder** (`src/lib/auth.ts` resolves the seeded demo
-  user); Auth.js wiring will replace only that file.
 
 ## Project layout
 

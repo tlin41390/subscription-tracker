@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getCurrentUserId } from "@/lib/auth";
+import { requireUserId } from "@/lib/auth";
 import { getSubscription } from "@/services/subscriptions.service";
 import { listCharges } from "@/services/charges.service";
 import { AppError } from "@/lib/errors";
 import { formatMoney, formatDate, CYCLE_LABELS } from "@/lib/format";
 import { StatusBadge } from "@/components/ui/Badges";
 import { AcknowledgeButton } from "@/components/dashboard/AcknowledgeButton";
+import { PriceTimelineChart } from "@/components/charts/PriceTimelineChart";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,7 @@ type Props = { params: Promise<{ id: string }> };
 
 export default async function SubscriptionDetailPage({ params }: Props) {
   const { id } = await params;
-  const userId = await getCurrentUserId();
+  const userId = await requireUserId();
 
   const sub = await getSubscription(userId, id).catch((err) => {
     if (err instanceof AppError && err.status === 404) notFound();
@@ -28,7 +29,7 @@ export default async function SubscriptionDetailPage({ params }: Props) {
       <nav aria-label="Breadcrumb">
         <Link
           href="/dashboard"
-          className="text-sm text-blue-700 underline hover:text-blue-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className="text-sm text-scu-red underline hover:text-scu-red-dark focus:outline-none focus-visible:ring-2 focus-visible:ring-scu-red"
         >
           ← Back to dashboard
         </Link>
@@ -49,6 +50,20 @@ export default async function SubscriptionDetailPage({ params }: Props) {
           />
         </dl>
       </header>
+
+      <section aria-labelledby="price-timeline-heading">
+        <h2 id="price-timeline-heading" className="text-lg font-semibold">
+          Price over time
+        </h2>
+        <div className="mt-3 rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+          <PriceTimelineChart
+            data={[...charges].reverse().map((c) => ({
+              date: c.chargedAt.toISOString(),
+              amount: c.amount,
+            }))}
+          />
+        </div>
+      </section>
 
       <section aria-labelledby="price-changes-heading">
         <h2 id="price-changes-heading" className="text-lg font-semibold">
