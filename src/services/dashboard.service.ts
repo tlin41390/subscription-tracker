@@ -114,7 +114,9 @@ export async function getDashboard(userId: string): Promise<DashboardData> {
     const lastCharges = await prisma.charge.groupBy({
       by: ["subscriptionId"],
       _max: { chargedAt: true },
-      where: { subscription: { userId } },
+      // Only PAID charges count as "already confirmed" — the seed (and the
+      // upcoming-bill view) creates PENDING charges dated on the renewal.
+      where: { subscription: { userId }, status: "PAID" },
     });
     const lastBySub = new Map(
       lastCharges.map((c) => [c.subscriptionId, c._max.chargedAt]),

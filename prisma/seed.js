@@ -19,6 +19,10 @@ function onDay(monthsFromNow) {
   return d;
 }
 
+function overdueBy(days) {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+}
+
 const CYCLE_MONTHS = { MONTHLY: 1, QUARTERLY: 3, SEMIANNUAL: 6, YEARLY: 12 };
 
 function addCycle(date, cycle) {
@@ -32,7 +36,10 @@ function addCycle(date, cycle) {
 const SUBSCRIPTIONS = [
   {
     name: "Netflix Standard",
-    category: "STREAMING",
+    // Overdue by 3 days — the dashboard's renewal-confirmation prompt
+    // appears for it on a fresh seed (demo workflow). The charge walk is
+    // capped at the due date so the last PAID charge predates it.
+    renewOverdueDays: 3,
     billingCycle: "MONTHLY",
     initialPrice: 12.99,
     startedAgoMonths: 26,
@@ -163,7 +170,11 @@ async function main() {
         status: spec.status,
         startedAt,
         cancelledAt,
-        nextRenewalAt: onDay(1),
+        // Staggered so the dashboard always has something due: Netflix is
+        // overdue by 3 days (drives the renewal-confirmation demo; note it
+        // must be strictly after its last seeded charge to count as
+        // pending), the rest spread out in the future.
+        nextRenewalAt: spec.renewInMonths ? onDay(spec.renewInMonths) : overdueBy(3),
         priceChanges: {
           create: spec.priceChanges.map((c) => ({ ...c, source: "SEED" })),
         },
@@ -173,7 +184,11 @@ async function main() {
 
     // Walk every renewal since the subscription started, charging the price
     // in effect on that date, so history shows the step up when prices rose.
-    const horizon = cancelledAt ?? new Date();
+    // An overdue spec caps the walk at its (past) due date so the last PAID
+    // charge predates it and the renewal still counts as pending.
+    const overdueDays = spec.renewOverdueDays ?? 0;
+    const nextRenewalAt = overdueDays ? overdueBy(overdueDays) : null;
+    const horizon = cancelledAt ?? nextRenewalAt ?? new Date();
     const charges = [];
     let cursor = startedAt;
     while (cursor <= horizon) {
@@ -186,7 +201,7 @@ async function main() {
       });
       cursor = addCycle(cursor, spec.billingCycle);
     }
-    if (spec.status === "ACTIVE") {
+    if (spec.status === "ACTIVE" && !overdueDays) {
       charges.push({
         subscriptionId: subscription.id,
         amount: currentPrice,
@@ -200,7 +215,7 @@ async function main() {
 
     await prisma.subscription.update({
       where: { id: subscription.id },
-      data: { nextRenewalAt: cancelledAt ?? cursor },
+      data: { nextRenewalAt: cancelledAt ?? nextRenewalAt ?? cursor },
     });
 
     console.log(
